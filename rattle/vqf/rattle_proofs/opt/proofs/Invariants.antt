@@ -1,0 +1,75 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.vqf_opt.crate.given use
+    filter_vec9_steady_opt-given, kalman_bias_step_opt-given,
+    vqf_bank4_acc_step_opt-given
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub filter_vec9_steady_opt {𝓁} : filter_vec9_steady_opt-given {𝓁, _}
+filter_vec9_steady_opt = record {
+  loop-ir = λ now.
+    (now.ir ≤ 9)
+    × (length now.r.old ≡ length now.args.r.old)
+    × (length now.state.old ≡ length now.args.state.old);
+  loop-ir-measure = λ now. 9 - now.ir;
+  loop-ist = λ now.
+    (now.ist ≤ 18)
+    × (length now.r.old ≡ length now.args.r.old)
+    × (length now.state.old ≡ length now.args.state.old);
+  loop-ist-measure = λ now. 18 - now.ist;
+}
+
+abbrev pub kalman_bias_step_opt {𝓁} : kalman_bias_step_opt-given {𝓁, _}
+kalman_bias_step_opt = record {
+  loop-ib = λ now.
+    (now.ib ≤ 3)
+    × (length now.bias.old ≡ length now.args.bias.old)
+    × (length now.bias_p.old ≡ length now.args.bias_p.old);
+  loop-ib-measure = λ now. 3 - now.ib;
+  loop-ip = λ now.
+    (now.ip ≤ 9)
+    × (length now.bias.old ≡ length now.args.bias.old)
+    × (length now.bias_p.old ≡ length now.args.bias_p.old);
+  loop-ip-measure = λ now. 9 - now.ip;
+}
+
+abbrev pub vqf_bank4_acc_step_opt {𝓁} : vqf_bank4_acc_step_opt-given {𝓁, _}
+vqf_bank4_acc_step_opt = record {
+  loop-k = λ now.
+    (now.k ≤ 4)
+    × (length now.aq_w.old ≡ length now.args.aq_w.old)
+    × (length now.aq_x.old ≡ length now.args.aq_x.old)
+    × (length now.aq_y.old ≡ length now.args.aq_y.old)
+    × (length now.aq_z.old ≡ length now.args.aq_z.old)
+    × (length now.s0_x.old ≡ length now.args.s0_x.old)
+    × (length now.s1_x.old ≡ length now.args.s1_x.old)
+    × (length now.s0_y.old ≡ length now.args.s0_y.old)
+    × (length now.s1_y.old ≡ length now.args.s1_y.old)
+    × (length now.s0_z.old ≡ length now.args.s0_z.old)
+    × (length now.s1_z.old ≡ length now.args.s1_z.old)
+    × (length now.out_q6_w.old ≡ length now.args.out_q6_w.old)
+    × (length now.out_q6_x.old ≡ length now.args.out_q6_x.old)
+    × (length now.out_q6_y.old ≡ length now.args.out_q6_y.old)
+    × (length now.out_q6_z.old ≡ length now.args.out_q6_z.old);
+  loop-k-measure = λ now. 4 - now.k;
+  loop-m = λ now.
+    (now.m ≤ 4)
+    × (length now.aq_w.old ≡ length now.args.aq_w.old)
+    × (length now.aq_x.old ≡ length now.args.aq_x.old)
+    × (length now.aq_y.old ≡ length now.args.aq_y.old)
+    × (length now.aq_z.old ≡ length now.args.aq_z.old)
+    × (length now.s0_x.old ≡ length now.args.s0_x.old)
+    × (length now.s1_x.old ≡ length now.args.s1_x.old)
+    × (length now.s0_y.old ≡ length now.args.s0_y.old)
+    × (length now.s1_y.old ≡ length now.args.s1_y.old)
+    × (length now.s0_z.old ≡ length now.args.s0_z.old)
+    × (length now.s1_z.old ≡ length now.args.s1_z.old)
+    × (length now.out_q6_w.old ≡ length now.args.out_q6_w.old)
+    × (length now.out_q6_x.old ≡ length now.args.out_q6_x.old)
+    × (length now.out_q6_y.old ≡ length now.args.out_q6_y.old)
+    × (length now.out_q6_z.old ≡ length now.args.out_q6_z.old);
+  loop-m-measure = λ now. 4 - now.m;
+}

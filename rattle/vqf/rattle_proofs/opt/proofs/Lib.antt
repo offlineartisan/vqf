@@ -1,0 +1,44 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use lanes
+from Rattle.dsp_core.specs.Lemmas.Canon use add-canon-l, add-canon-r, mul-canon-r, sub-canon-l, sub-canon-r
+from Rattle.dsp_core.specs.Lemmas.SimdLanes64 use simd_op64
+use Rattle.vqf_opt.crate.needs
+from Rattle.vqf_opt.specs use biquad_s0, biquad_s1, biquad_y, clane_f64, lane_f64
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleIeee.Float use binary64
+from native.List use length-set
+from std.Path use ◌≡◌
+
+pub ruleset default_tactic =
+    (with_elements, auto, lanes, length-set, add-canon-l, add-canon-r, sub-canon-l, sub-canon-r, mul-canon-r)
+
+pub filter_step_f64x4-returns {𝓁} : needs.filter_step_f64x4-returns-goal {𝓁}
+filter_step_f64x4-returns known l lt =
+    let hm0 = simd_op64 (mul binary64) known.args.b0 known.args.x known.mul-m0.result l known.mul-m0.ensures.value omega omega in
+    let hy  = simd_op64 (add binary64) known.mul-m0.result known.args.s0 known.add-y.result l known.add-y.ensures.value omega omega in
+    let cy  = add-canon-l binary64 (lane_f64 known.mul-m0.result l) (lane_f64 known.args.s0 l) in
+    let eqy : clane_f64 known.add-y.result l ≡ biquad_y (lane_f64 known.args.x l) (lane_f64 known.args.b0 l) (lane_f64 known.args.s0 l) =
+        grind_qf only (hm0, hy, cy) in
+    let hm1 = simd_op64 (mul binary64) known.args.b1 known.args.x known.mul-m1.result l known.mul-m1.ensures.value omega omega in
+    let hm2 = simd_op64 (mul binary64) known.args.a0 known.add-y.result known.mul-m2.result l known.mul-m2.ensures.value omega omega in
+    let cm2 = mul-canon-r binary64 (lane_f64 known.args.a0 l) (lane_f64 known.add-y.result l) in
+    let hd0 = simd_op64 (sub binary64) known.mul-m1.result known.mul-m2.result known.sub-d0.result l known.sub-d0.ensures.value omega omega in
+    let cd0l = sub-canon-l binary64 (lane_f64 known.mul-m1.result l) (lane_f64 known.mul-m2.result l) in
+    let cd0r = sub-canon-r binary64 (clane_f64 known.mul-m1.result l) (lane_f64 known.mul-m2.result l) in
+    let hns0 = simd_op64 (add binary64) known.sub-d0.result known.args.s1 known.add-ns0.result l known.add-ns0.ensures.value omega omega in
+    let cns0 = add-canon-l binary64 (lane_f64 known.sub-d0.result l) (lane_f64 known.args.s1 l) in
+    let eqs0 : clane_f64 known.add-ns0.result l ≡ biquad_s0 (lane_f64 known.args.x l) (biquad_y (lane_f64 known.args.x l) (lane_f64 known.args.b0 l) (lane_f64 known.args.s0 l)) (lane_f64 known.args.b1 l) (lane_f64 known.args.a0 l) (lane_f64 known.args.s1 l) =
+        grind_qf only (eqy, hm1, hm2, cm2, hd0, cd0l, cd0r, hns0, cns0) in
+    let hm3 = simd_op64 (mul binary64) known.args.b2 known.args.x known.mul-m3.result l known.mul-m3.ensures.value omega omega in
+    let hm4 = simd_op64 (mul binary64) known.args.a1 known.add-y.result known.mul-m4.result l known.mul-m4.ensures.value omega omega in
+    let cm4 = mul-canon-r binary64 (lane_f64 known.args.a1 l) (lane_f64 known.add-y.result l) in
+    let hns1 = simd_op64 (sub binary64) known.mul-m3.result known.mul-m4.result known.sub-ns1.result l known.sub-ns1.ensures.value omega omega in
+    let cns1l = sub-canon-l binary64 (lane_f64 known.mul-m3.result l) (lane_f64 known.mul-m4.result l) in
+    let cns1r = sub-canon-r binary64 (clane_f64 known.mul-m3.result l) (lane_f64 known.mul-m4.result l) in
+    let eqs1 : clane_f64 known.sub-ns1.result l ≡ biquad_s1 (lane_f64 known.args.x l) (biquad_y (lane_f64 known.args.x l) (lane_f64 known.args.b0 l) (lane_f64 known.args.s0 l)) (lane_f64 known.args.b2 l) (lane_f64 known.args.a1 l) =
+        grind_qf only (eqy, hm3, hm4, cm4, hns1, cns1l, cns1r) in
+    (eqy, eqs0, eqs1)

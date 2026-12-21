@@ -1,0 +1,56 @@
+-- Mechanized Algebraic Quaternion, DF2T Biquad, and 3x3 Kalman Theorems over ℚ for `vqf`.
+
+from RattleFloats.Solve.Rat use alike, atom, ring
+from reals.Rational.Rat use ℚ, 𝟘, 𝟙, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌*◌ as ◌*ℚ◌
+from std.Path use ◌≡◌
+
+-- 1. Hamilton's four-square identity: ||q1 * q2||^2 = ||q1||^2 * ||q2||^2
+pub quat_mul_norm_sq :
+  (w1 x1 y1 z1 w2 x2 y2 z2 : ℚ) →
+  ((w1 *ℚ w2 -ℚ x1 *ℚ x2 -ℚ y1 *ℚ y2 -ℚ z1 *ℚ z2) *ℚ (w1 *ℚ w2 -ℚ x1 *ℚ x2 -ℚ y1 *ℚ y2 -ℚ z1 *ℚ z2)
+    +ℚ (w1 *ℚ x2 +ℚ x1 *ℚ w2 +ℚ y1 *ℚ z2 -ℚ z1 *ℚ y2) *ℚ (w1 *ℚ x2 +ℚ x1 *ℚ w2 +ℚ y1 *ℚ z2 -ℚ z1 *ℚ y2)
+    +ℚ (w1 *ℚ y2 -ℚ x1 *ℚ z2 +ℚ y1 *ℚ w2 +ℚ z1 *ℚ x2) *ℚ (w1 *ℚ y2 -ℚ x1 *ℚ z2 +ℚ y1 *ℚ w2 +ℚ z1 *ℚ x2)
+    +ℚ (w1 *ℚ z2 +ℚ x1 *ℚ y2 -ℚ y1 *ℚ x2 +ℚ z1 *ℚ w2) *ℚ (w1 *ℚ z2 +ℚ x1 *ℚ y2 -ℚ y1 *ℚ x2 +ℚ z1 *ℚ w2))
+    ≡ (w1 *ℚ w1 +ℚ x1 *ℚ x1 +ℚ y1 *ℚ y1 +ℚ z1 *ℚ z1) *ℚ (w2 *ℚ w2 +ℚ x2 *ℚ x2 +ℚ y2 *ℚ y2 +ℚ z2 *ℚ z2)
+quat_mul_norm_sq w1 x1 y1 z1 w2 x2 y2 z2 = ring (reify atom) unfold alike in tt
+
+-- 2. Quaternion conjugate product vector parts vanish identically
+pub quat_conj_vec_zero_x : (w x y z : ℚ) → (w *ℚ (𝟘 -ℚ x) +ℚ x *ℚ w +ℚ y *ℚ (𝟘 -ℚ z) -ℚ z *ℚ (𝟘 -ℚ y)) ≡ 𝟘
+quat_conj_vec_zero_x w x y z = ring (reify atom) unfold alike in tt
+
+pub quat_conj_vec_zero_y : (w x y z : ℚ) → (w *ℚ (𝟘 -ℚ y) -ℚ x *ℚ (𝟘 -ℚ z) +ℚ y *ℚ w +ℚ z *ℚ (𝟘 -ℚ x)) ≡ 𝟘
+quat_conj_vec_zero_y w x y z = ring (reify atom) unfold alike in tt
+
+pub quat_conj_vec_zero_z : (w x y z : ℚ) → (w *ℚ (𝟘 -ℚ z) +ℚ x *ℚ (𝟘 -ℚ y) -ℚ y *ℚ (𝟘 -ℚ x) +ℚ z *ℚ w) ≡ 𝟘
+quat_conj_vec_zero_z w x y z = ring (reify atom) unfold alike in tt
+
+-- 3. Planar heading rotation delta preserves quaternion squared norm
+pub quat_apply_delta_norm_sq :
+  (w x y z c s : ℚ) →
+  ((c *ℚ w -ℚ s *ℚ z) *ℚ (c *ℚ w -ℚ s *ℚ z)
+    +ℚ (c *ℚ x -ℚ s *ℚ y) *ℚ (c *ℚ x -ℚ s *ℚ y)
+    +ℚ (c *ℚ y +ℚ s *ℚ x) *ℚ (c *ℚ y +ℚ s *ℚ x)
+    +ℚ (c *ℚ z +ℚ s *ℚ w) *ℚ (c *ℚ z +ℚ s *ℚ w))
+    ≡ (c *ℚ c +ℚ s *ℚ s) *ℚ (w *ℚ w +ℚ x *ℚ x +ℚ y *ℚ y +ℚ z *ℚ z)
+quat_apply_delta_norm_sq w x y z c s = ring (reify atom) unfold alike in tt
+
+-- 4. DF2T biquad steady-state DC identity
+pub biquad_df2t_dc_output : (x0 b0 : ℚ) → (b0 *ℚ x0 +ℚ x0 *ℚ (𝟙 -ℚ b0)) ≡ x0
+biquad_df2t_dc_output x0 b0 = ring (reify atom) unfold alike in tt
+
+pub biquad_df2t_dc_state0 :
+  (x0 b0 b1 b2 a0 a1 : ℚ) →
+  (b1 *ℚ x0 -ℚ a0 *ℚ x0 +ℚ x0 *ℚ (b2 -ℚ a1))
+    ≡ x0 *ℚ (𝟙 -ℚ b0) +ℚ x0 *ℚ ((b0 +ℚ b1 +ℚ b2) -ℚ (𝟙 +ℚ a0 +ℚ a1))
+biquad_df2t_dc_state0 x0 b0 b1 b2 a0 a1 = ring (reify atom) unfold alike in tt
+
+-- 5. Symmetry preservation of 3x3 Kalman innovation sandwich S = R * P * R^T when P is symmetric
+pub kalman_sandwich_sym_01 :
+  (r0 r1 r2 r3 r4 r5 p00 p01 p02 p11 p12 p22 : ℚ) →
+  (r0 *ℚ (p00 *ℚ r3 +ℚ p01 *ℚ r4 +ℚ p02 *ℚ r5)
+    +ℚ r1 *ℚ (p01 *ℚ r3 +ℚ p11 *ℚ r4 +ℚ p12 *ℚ r5)
+    +ℚ r2 *ℚ (p02 *ℚ r3 +ℚ p12 *ℚ r4 +ℚ p22 *ℚ r5))
+    ≡ (r3 *ℚ (p00 *ℚ r0 +ℚ p01 *ℚ r1 +ℚ p02 *ℚ r2)
+      +ℚ r4 *ℚ (p01 *ℚ r0 +ℚ p11 *ℚ r1 +ℚ p12 *ℚ r2)
+      +ℚ r5 *ℚ (p02 *ℚ r0 +ℚ p12 *ℚ r1 +ℚ p22 *ℚ r2))
+kalman_sandwich_sym_01 r0 r1 r2 r3 r4 r5 p00 p01 p02 p11 p12 p22 = ring (reify atom) unfold alike in tt

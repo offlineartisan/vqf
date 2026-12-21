@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.vqf_base.crate.given use
+    filter_vec_steady_base-given, kalman_bias_step_base-given
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub filter_vec_steady_base {𝓁} : filter_vec_steady_base-given {𝓁, _}
+filter_vec_steady_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.buf.old ≡ length now.args.buf.old)
+    × (length now.state.old ≡ length now.args.state.old);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub kalman_bias_step_base {𝓁} : kalman_bias_step_base-given {𝓁, _}
+kalman_bias_step_base = record {
+  loop-idx = λ now.
+    (now.idx ≤ 9)
+    × (length now.bias.old ≡ length now.args.bias.old)
+    × (length now.bias_p.old ≡ length now.args.bias_p.old);
+  loop-idx-measure = λ now. 9 - now.idx;
+}

@@ -1,0 +1,40 @@
+{
+  "slug": "vqf",
+  "rounds": 15,
+  "seed": 20261221,
+  "cpu": 0,
+  "summary": {
+    "basic_vqf_long_horizon_50k": {
+      "orig_us": 5960.08,
+      "rattle_opt_us": 5722.69,
+      "backport_us": 5676.41,
+      "rattle_speedup": 1.0414822399955266,
+      "backport_speedup": 1.0499734867636412,
+      "capture_pct": 119.49534521251934
+    },
+    "basic_vqf_motion_6d_9d": {
+      "orig_us": 492.58,
+      "rattle_opt_us": 464.53,
+      "backport_us": 464.8,
+      "rattle_speedup": 1.0603836135448734,
+      "backport_speedup": 1.0597676419965576,
+      "capture_pct": 99.03743315508008
+    },
+    "vqf_long_horizon_50k": {
+      "orig_us": 10302.24,
+      "rattle_opt_us": 11153.05,
+      "backport_us": 10192.71,
+      "rattle_speedup": 0.9237150375906142,
+      "backport_speedup": 1.0107459154631104,
+      "capture_pct": -12.873614555541273
+    },
+    "vqf_motion_6d_9d": {
+      "orig_us": 835.58,
+      "rattle_opt_us": 912.69,
+      "backport_us": 821.3,
+      "rattle_speedup": 0.91551348212427,
+      "backport_speedup": 1.0173870692804092,
+      "capture_pct": -18.518998832836317
+    }
+  }
+}

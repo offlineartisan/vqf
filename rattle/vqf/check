@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+APP="$ROOT/dsp_flow/vqf/gedk_app"
+PROTO="$ROOT/prototypes"
+
+echo "=== 1. Zero-axiom check (prototypes/vqf/ and prototypes/dsp_core/) ==="
+if grep -rnE '(^|[^[:alnum:]_])(axiom|postulate|sorry|admit|unproved)([^[:alnum:]_]|$)|proved\s*=\s*False' "$PROTO/vqf" "$PROTO/dsp_core"; then
+  echo "FAIL: forbidden proof escape hatch detected"
+  exit 1
+fi
+echo "OK: 0 axioms / 0 unproved"
+
+echo "=== 2. Bazel proofs & tests (--nocache_test_results) ==="
+(cd "$PROTO" && bazel test //vqf/... //dsp_core/... --nocache_test_results && bazel build //vqf:vqf_bridge //vqf:libvqf_rattle.so)
+
+echo "=== 3. Default zero-Rattle offline pure-Rust tests ==="
+(cd "$APP" && cargo test --offline --release)
+
+echo "=== 4. Rattle-enabled parity across all VQF_RATTLE modes ==="
+for mode in rust base opt all; do
+  echo "--- VQF_RATTLE=$mode ---"
+  (cd "$APP" && VQF_RATTLE="$mode" cargo test --offline --release --features rattle)
+done
+
+echo "=== 5. Snapshot intact check ==="
+test -f "$APP/orig_snapshot/dsp.rs"
+echo "=== ALL VQF CHECKS PASSED ==="

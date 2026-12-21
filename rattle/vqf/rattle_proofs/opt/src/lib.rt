@@ -1,0 +1,482 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Roofline-optimized proved `f64x4` AVX2 SIMD kernels for `dlaidig/vqf`:
+//! - `filter_step_f64x4`: proved lane-exact 4-channel DF2T biquad step (`0 ULP`)
+//! - `filter_vec9_steady_opt`: 2×`f64x4` + 1 scalar steady-state 9-channel rotation-matrix filter
+//! - `kalman_bias_step_opt`: register-resident `f64x4`-accelerated 3x3 Kalman gyro bias update
+//! - `vqf_bank4_acc_step_opt`: 4-IMU simultaneous `f64x4` SoA accelerometer inclination correction
+
+use core::ops::{Add, Div, Mul, Sub};
+use core::simd::prelude::*;
+use core::simd::StdFloat;
+
+const EPS: f64 = 2.2204460492503131e-16;
+
+#[inline(always)]
+fn add64(a: f64, b: f64) -> f64 { a.add(b) }
+#[inline(always)]
+fn sub64(a: f64, b: f64) -> f64 { a.sub(b) }
+#[inline(always)]
+fn mul64(a: f64, b: f64) -> f64 { a.mul(b) }
+#[inline(always)]
+fn div64(a: f64, b: f64) -> f64 { a.div(b) }
+
+#[inline(always)]
+fn clip_val(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+/// Proved lane-exact 4-channel DF2T biquad step (`0 ULP` per lane).
+#[inline(always)]
+pub fn filter_step_f64x4(
+    x: f64x4,
+    b0: f64x4,
+    b1: f64x4,
+    b2: f64x4,
+    a0: f64x4,
+    a1: f64x4,
+    s0: f64x4,
+    s1: f64x4,
+) -> (f64x4, f64x4, f64x4)
+    ensures {
+        (l : ℕ) → l < 4 →
+            (specs.clane_f64 result.0 l
+                ≡ specs.biquad_y (specs.lane_f64 x l) (specs.lane_f64 b0 l) (specs.lane_f64 s0 l))
+            × (specs.clane_f64 result.1 l
+                ≡ specs.biquad_s0
+                    (specs.lane_f64 x l)
+                    (specs.biquad_y (specs.lane_f64 x l) (specs.lane_f64 b0 l) (specs.lane_f64 s0 l))
+                    (specs.lane_f64 b1 l)
+                    (specs.lane_f64 a0 l)
+                    (specs.lane_f64 s1 l))
+            × (specs.clane_f64 result.2 l
+                ≡ specs.biquad_s1
+                    (specs.lane_f64 x l)
+                    (specs.biquad_y (specs.lane_f64 x l) (specs.lane_f64 b0 l) (specs.lane_f64 s0 l))
+                    (specs.lane_f64 b2 l)
+                    (specs.lane_f64 a1 l))
+    }
+{
+    let m0 = b0 * x;
+    let y = m0 + s0;
+    let m1 = b1 * x;
+    let m2 = a0 * y;
+    let d0 = m1 - m2;
+    let ns0 = d0 + s1;
+    let m3 = b2 * x;
+    let m4 = a1 * y;
+    let ns1 = m3 - m4;
+    (y, ns0, ns1)
+}
+
+/// 2×`f64x4` + 1 scalar steady-state 9-channel Butterworth DF2T filter (`0 ULP` exact).
+pub fn filter_vec9_steady_opt(
+    r: &mut [f64],
+    b: &[f64],
+    a: &[f64],
+    state: &mut [f64],
+)
+    requires {
+        (9 ≤ length r.old)
+        × (3 ≤ length b.now)
+        × (2 ≤ length a.now)
+        × (18 ≤ length state.old)
+    }
+    ensures {
+        (length r.new ≡ length r.old)
+        × (length state.new ≡ length state.old)
+    }
+{
+    let b0 = b[0];
+    let b1 = b[1];
+    let b2 = b[2];
+    let a0 = a[0];
+    let a1 = a[1];
+
+    let b0v = f64x4::splat(b0);
+    let b1v = f64x4::splat(b1);
+    let b2v = f64x4::splat(b2);
+    let a0v = f64x4::splat(a0);
+    let a1v = f64x4::splat(a1);
+
+    // Channels 0..4
+    let x0 = f64x4::from_array([r[0], r[1], r[2], r[3]]);
+    let s0_0 = f64x4::from_array([state[0], state[2], state[4], state[6]]);
+    let s1_0 = f64x4::from_array([state[1], state[3], state[5], state[7]]);
+    let (y0, ns0_0, ns1_0) = filter_step_f64x4(x0, b0v, b1v, b2v, a0v, a1v, s0_0, s1_0);
+    let ya0 = y0.to_array();
+    let sa0 = ns0_0.to_array();
+    let sb0 = ns1_0.to_array();
+
+    // Channels 4..8
+    let x1 = f64x4::from_array([r[4], r[5], r[6], r[7]]);
+    let s0_1 = f64x4::from_array([state[8], state[10], state[12], state[14]]);
+    let s1_1 = f64x4::from_array([state[9], state[11], state[13], state[15]]);
+    let (y1, ns0_1, ns1_1) = filter_step_f64x4(x1, b0v, b1v, b2v, a0v, a1v, s0_1, s1_1);
+    let ya1 = y1.to_array();
+    let sa1 = ns0_1.to_array();
+    let sb1 = ns1_1.to_array();
+
+    // Channel 8
+    let x8 = r[8];
+    let y8 = add64(mul64(b0, x8), state[16]);
+    let s0_8 = add64(sub64(mul64(b1, x8), mul64(a0, y8)), state[17]);
+    let s1_8 = sub64(mul64(b2, x8), mul64(a1, y8));
+
+    let y_all: [f64; 9] = [ya0[0], ya0[1], ya0[2], ya0[3], ya1[0], ya1[1], ya1[2], ya1[3], y8];
+    let st_all: [f64; 18] = [
+        sa0[0], sb0[0], sa0[1], sb0[1], sa0[2], sb0[2], sa0[3], sb0[3],
+        sa1[0], sb1[0], sa1[1], sb1[1], sa1[2], sb1[2], sa1[3], sb1[3],
+        s0_8, s1_8,
+    ];
+    let mut ir: usize = 0;
+    while ir < 9 {
+        r[ir] = y_all[ir];
+        ir += 1;
+    }
+    let mut ist: usize = 0;
+    while ist < 18 {
+        state[ist] = st_all[ist];
+        ist += 1;
+    }
+}
+
+/// Register-resident `f64x4`-accelerated 3x3 Kalman gyro bias update (`0 ULP` exact).
+pub fn kalman_bias_step_opt(
+    r_in: &[f64],
+    w_in: &[f64],
+    e_in: &[f64],
+    bias: &mut [f64],
+    bias_p: &mut [f64],
+    bias_clip: f64,
+)
+    requires {
+        (9 ≤ length r_in.now)
+        × (3 ≤ length w_in.now)
+        × (3 ≤ length e_in.now)
+        × (3 ≤ length bias.old)
+        × (9 ≤ length bias_p.old)
+    }
+    ensures {
+        (length bias.new ≡ length bias.old)
+        × (length bias_p.new ≡ length bias_p.old)
+    }
+{
+    let neg_clip = sub64(0.0, bias_clip);
+    let e0 = clip_val(e_in[0], neg_clip, bias_clip);
+    let e1 = clip_val(e_in[1], neg_clip, bias_clip);
+    let e2 = clip_val(e_in[2], neg_clip, bias_clip);
+
+    let r0 = r_in[0]; let r1 = r_in[1]; let r2 = r_in[2];
+    let r3 = r_in[3]; let r4 = r_in[4]; let r5 = r_in[5];
+    let r6 = r_in[6]; let r7 = r_in[7]; let r8 = r_in[8];
+
+    let p0 = bias_p[0]; let p1 = bias_p[1]; let p2 = bias_p[2];
+    let p3 = bias_p[3]; let p4 = bias_p[4]; let p5 = bias_p[5];
+    let p6 = bias_p[6]; let p7 = bias_p[7]; let p8 = bias_p[8];
+
+    // prt = P * R^T: compute each row of prt (3 outputs + dummy lane) via f64x4
+    let r_c0 = f64x4::from_array([r0, r3, r6, 0.0]);
+    let r_c1 = f64x4::from_array([r1, r4, r7, 0.0]);
+    let r_c2 = f64x4::from_array([r2, r5, r8, 0.0]);
+
+    let prt0 = (f64x4::splat(p0) * r_c0 + f64x4::splat(p1) * r_c1) + f64x4::splat(p2) * r_c2;
+    let prt1 = (f64x4::splat(p3) * r_c0 + f64x4::splat(p4) * r_c1) + f64x4::splat(p5) * r_c2;
+    let prt2 = (f64x4::splat(p6) * r_c0 + f64x4::splat(p7) * r_c1) + f64x4::splat(p8) * r_c2;
+
+    // s = R * prt + diag(w)
+    let sr0 = ((f64x4::splat(r0) * prt0 + f64x4::splat(r1) * prt1) + f64x4::splat(r2) * prt2).to_array();
+    let sr1 = ((f64x4::splat(r3) * prt0 + f64x4::splat(r4) * prt1) + f64x4::splat(r5) * prt2).to_array();
+    let sr2 = ((f64x4::splat(r6) * prt0 + f64x4::splat(r7) * prt1) + f64x4::splat(r8) * prt2).to_array();
+
+    let s0 = add64(sr0[0], w_in[0]); let s1 = sr0[1]; let s2 = sr0[2];
+    let s3 = sr1[0]; let s4 = add64(sr1[1], w_in[1]); let s5 = sr1[2];
+    let s6 = sr2[0]; let s7 = sr2[1]; let s8 = add64(sr2[2], w_in[2]);
+
+    let a = sub64(mul64(s4, s8), mul64(s5, s7));
+    let d = sub64(mul64(s2, s7), mul64(s1, s8));
+    let g = sub64(mul64(s1, s5), mul64(s2, s4));
+    let b = sub64(mul64(s5, s6), mul64(s3, s8));
+    let e = sub64(mul64(s0, s8), mul64(s2, s6));
+    let h = sub64(mul64(s2, s3), mul64(s0, s5));
+    let c = sub64(mul64(s3, s7), mul64(s4, s6));
+    let f = sub64(mul64(s1, s6), mul64(s0, s7));
+    let ii = sub64(mul64(s0, s4), mul64(s1, s3));
+    let det = add64(add64(mul64(s0, a), mul64(s1, b)), mul64(s2, c));
+
+    let (is0, is1, is2) = if det >= sub64(0.0, EPS) && det <= EPS {
+        (f64x4::splat(0.0), f64x4::splat(0.0), f64x4::splat(0.0))
+    } else {
+        let dv = f64x4::splat(det);
+        (
+            f64x4::from_array([a, d, g, 0.0]) / dv,
+            f64x4::from_array([b, e, h, 0.0]) / dv,
+            f64x4::from_array([c, f, ii, 0.0]) / dv,
+        )
+    };
+
+    // rt_invs = R^T * inv_s
+    let rt0 = (f64x4::splat(r0) * is0 + f64x4::splat(r3) * is1) + f64x4::splat(r6) * is2;
+    let rt1 = (f64x4::splat(r1) * is0 + f64x4::splat(r4) * is1) + f64x4::splat(r7) * is2;
+    let rt2 = (f64x4::splat(r2) * is0 + f64x4::splat(r5) * is1) + f64x4::splat(r8) * is2;
+
+    // k = P * rt_invs
+    let k0v = (f64x4::splat(p0) * rt0 + f64x4::splat(p1) * rt1) + f64x4::splat(p2) * rt2;
+    let k1v = (f64x4::splat(p3) * rt0 + f64x4::splat(p4) * rt1) + f64x4::splat(p5) * rt2;
+    let k2v = (f64x4::splat(p6) * rt0 + f64x4::splat(p7) * rt1) + f64x4::splat(p8) * rt2;
+
+    let ka0 = k0v.to_array();
+    let ka1 = k1v.to_array();
+    let ka2 = k2v.to_array();
+
+    let nb0 = clip_val(add64(bias[0], add64(add64(mul64(ka0[0], e0), mul64(ka0[1], e1)), mul64(ka0[2], e2))), neg_clip, bias_clip);
+    let nb1 = clip_val(add64(bias[1], add64(add64(mul64(ka1[0], e0), mul64(ka1[1], e1)), mul64(ka1[2], e2))), neg_clip, bias_clip);
+    let nb2 = clip_val(add64(bias[2], add64(add64(mul64(ka2[0], e0), mul64(ka2[1], e1)), mul64(ka2[2], e2))), neg_clip, bias_clip);
+    let nb_all: [f64; 3] = [nb0, nb1, nb2];
+    let mut ib: usize = 0;
+    while ib < 3 {
+        bias[ib] = nb_all[ib];
+        ib += 1;
+    }
+
+    // kr = K * R
+    let rr0 = f64x4::from_array([r0, r1, r2, 0.0]);
+    let rr1 = f64x4::from_array([r3, r4, r5, 0.0]);
+    let rr2 = f64x4::from_array([r6, r7, r8, 0.0]);
+    let kr0 = ((f64x4::splat(ka0[0]) * rr0 + f64x4::splat(ka0[1]) * rr1) + f64x4::splat(ka0[2]) * rr2).to_array();
+    let kr1 = ((f64x4::splat(ka1[0]) * rr0 + f64x4::splat(ka1[1]) * rr1) + f64x4::splat(ka1[2]) * rr2).to_array();
+    let kr2 = ((f64x4::splat(ka2[0]) * rr0 + f64x4::splat(ka2[1]) * rr1) + f64x4::splat(ka2[2]) * rr2).to_array();
+
+    // krp = kr * P; P -= krp
+    let pp0 = f64x4::from_array([p0, p1, p2, 0.0]);
+    let pp1 = f64x4::from_array([p3, p4, p5, 0.0]);
+    let pp2 = f64x4::from_array([p6, p7, p8, 0.0]);
+
+    let np0 = (pp0 - ((f64x4::splat(kr0[0]) * pp0 + f64x4::splat(kr0[1]) * pp1) + f64x4::splat(kr0[2]) * pp2)).to_array();
+    let np1 = (pp1 - ((f64x4::splat(kr1[0]) * pp0 + f64x4::splat(kr1[1]) * pp1) + f64x4::splat(kr1[2]) * pp2)).to_array();
+    let np2 = (pp2 - ((f64x4::splat(kr2[0]) * pp0 + f64x4::splat(kr2[1]) * pp1) + f64x4::splat(kr2[2]) * pp2)).to_array();
+
+    let np_all: [f64; 9] = [
+        np0[0], np0[1], np0[2],
+        np1[0], np1[1], np1[2],
+        np2[0], np2[1], np2[2],
+    ];
+    let mut ip: usize = 0;
+    while ip < 9 {
+        bias_p[ip] = np_all[ip];
+        ip += 1;
+    }
+}
+
+#[inline(always)]
+fn quat_rotate_f64x4(
+    qw: f64x4, qx: f64x4, qy: f64x4, qz: f64x4,
+    vx: f64x4, vy: f64x4, vz: f64x4,
+) -> (f64x4, f64x4, f64x4) {
+    let one = f64x4::splat(1.0);
+    let two = f64x4::splat(2.0);
+    let ox = ((one - (two * qy) * qy) - (two * qz) * qz) * vx
+        + (two * vy) * (qy * qx - qw * qz)
+        + (two * vz) * (qw * qy + qz * qx);
+    let oy = (two * vx) * (qw * qz + qy * qx)
+        + vy * ((one - (two * qx) * qx) - (two * qz) * qz)
+        + (two * vz) * (qy * qz - qx * qw);
+    let oz = (two * vx) * (qz * qx - qw * qy)
+        + (two * vy) * (qw * qx + qz * qy)
+        + vz * ((one - (two * qx) * qx) - (two * qy) * qy);
+    (ox, oy, oz)
+}
+
+/// 4-IMU simultaneous `f64x4` SoA steady-state accelerometer inclination correction step (`0 ULP`).
+/// Processes 4 independent sensors in parallel with zero transcendentals.
+pub fn vqf_bank4_acc_step_opt(
+    gq_w: &[f64], gq_x: &[f64], gq_y: &[f64], gq_z: &[f64],
+    ax: &[f64], ay: &[f64], az: &[f64],
+    b: &[f64], a: &[f64],
+    aq_w: &mut [f64], aq_x: &mut [f64], aq_y: &mut [f64], aq_z: &mut [f64],
+    s0_x: &mut [f64], s1_x: &mut [f64],
+    s0_y: &mut [f64], s1_y: &mut [f64],
+    s0_z: &mut [f64], s1_z: &mut [f64],
+    out_q6_w: &mut [f64], out_q6_x: &mut [f64], out_q6_y: &mut [f64], out_q6_z: &mut [f64],
+)
+    requires {
+        (4 ≤ length gq_w.now) × (4 ≤ length gq_x.now) × (4 ≤ length gq_y.now) × (4 ≤ length gq_z.now)
+        × (4 ≤ length ax.now) × (4 ≤ length ay.now) × (4 ≤ length az.now)
+        × (3 ≤ length b.now) × (2 ≤ length a.now)
+        × (4 ≤ length aq_w.old) × (4 ≤ length aq_x.old) × (4 ≤ length aq_y.old) × (4 ≤ length aq_z.old)
+        × (4 ≤ length s0_x.old) × (4 ≤ length s1_x.old)
+        × (4 ≤ length s0_y.old) × (4 ≤ length s1_y.old)
+        × (4 ≤ length s0_z.old) × (4 ≤ length s1_z.old)
+        × (4 ≤ length out_q6_w.old) × (4 ≤ length out_q6_x.old) × (4 ≤ length out_q6_y.old) × (4 ≤ length out_q6_z.old)
+    }
+    ensures {
+        (length aq_w.new ≡ length aq_w.old)
+        × (length aq_x.new ≡ length aq_x.old)
+        × (length aq_y.new ≡ length aq_y.old)
+        × (length aq_z.new ≡ length aq_z.old)
+        × (length s0_x.new ≡ length s0_x.old)
+        × (length s1_x.new ≡ length s1_x.old)
+        × (length s0_y.new ≡ length s0_y.old)
+        × (length s1_y.new ≡ length s1_y.old)
+        × (length s0_z.new ≡ length s0_z.old)
+        × (length s1_z.new ≡ length s1_z.old)
+        × (length out_q6_w.new ≡ length out_q6_w.old)
+        × (length out_q6_x.new ≡ length out_q6_x.old)
+        × (length out_q6_y.new ≡ length out_q6_y.old)
+        × (length out_q6_z.new ≡ length out_q6_z.old)
+    }
+{
+    let gw = unsafe { f64x4::from_slice_unchecked(gq_w) };
+    let gx = unsafe { f64x4::from_slice_unchecked(gq_x) };
+    let gy = unsafe { f64x4::from_slice_unchecked(gq_y) };
+    let gz = unsafe { f64x4::from_slice_unchecked(gq_z) };
+
+    let vx = unsafe { f64x4::from_slice_unchecked(ax) };
+    let vy = unsafe { f64x4::from_slice_unchecked(ay) };
+    let vz = unsafe { f64x4::from_slice_unchecked(az) };
+
+    let (ex, ey, ez) = quat_rotate_f64x4(gw, gx, gy, gz, vx, vy, vz);
+
+    let b0v = f64x4::splat(b[0]);
+    let b1v = f64x4::splat(b[1]);
+    let b2v = f64x4::splat(b[2]);
+    let a0v = f64x4::splat(a[0]);
+    let a1v = f64x4::splat(a[1]);
+
+    let (lx, ns0x, ns1x) = filter_step_f64x4(
+        ex, b0v, b1v, b2v, a0v, a1v,
+        unsafe { f64x4::from_slice_unchecked(s0_x) },
+        unsafe { f64x4::from_slice_unchecked(s1_x) },
+    );
+    let (ly, ns0y, ns1y) = filter_step_f64x4(
+        ey, b0v, b1v, b2v, a0v, a1v,
+        unsafe { f64x4::from_slice_unchecked(s0_y) },
+        unsafe { f64x4::from_slice_unchecked(s1_y) },
+    );
+    let (lz, ns0z, ns1z) = filter_step_f64x4(
+        ez, b0v, b1v, b2v, a0v, a1v,
+        unsafe { f64x4::from_slice_unchecked(s0_z) },
+        unsafe { f64x4::from_slice_unchecked(s1_z) },
+    );
+
+    unsafe {
+        ns0x.copy_to_slice_unchecked(s0_x);
+        ns1x.copy_to_slice_unchecked(s1_x);
+        ns0y.copy_to_slice_unchecked(s0_y);
+        ns1y.copy_to_slice_unchecked(s1_y);
+        ns0z.copy_to_slice_unchecked(s0_z);
+        ns1z.copy_to_slice_unchecked(s1_z);
+    }
+
+    let aw = unsafe { f64x4::from_slice_unchecked(aq_w) };
+    let aqx = unsafe { f64x4::from_slice_unchecked(aq_x) };
+    let aqy = unsafe { f64x4::from_slice_unchecked(aq_y) };
+    let aqz = unsafe { f64x4::from_slice_unchecked(aq_z) };
+
+    let (rx, ry, rz) = quat_rotate_f64x4(aw, aqx, aqy, aqz, lx, ly, lz);
+    let rnorm = (rx * rx + ry * ry + rz * rz).sqrt();
+    let nx_a = (rx / rnorm).to_array();
+    let ny_a = (ry / rnorm).to_array();
+    let nz_a = (rz / rnorm).to_array();
+    let rn_a = rnorm.to_array();
+
+    let rx_a = rx.to_array();
+    let ry_a = ry.to_array();
+    let rz_a = rz.to_array();
+
+    let mut ex_n: [f64; 4] = [0.0; 4];
+    let mut ey_n: [f64; 4] = [0.0; 4];
+    let mut ez_n: [f64; 4] = [0.0; 4];
+    let mut k: usize = 0;
+    while k < 4 {
+        if rn_a[k] < EPS {
+            ex_n[k] = rx_a[k];
+            ey_n[k] = ry_a[k];
+            ez_n[k] = rz_a[k];
+        } else {
+            ex_n[k] = nx_a[k];
+            ey_n[k] = ny_a[k];
+            ez_n[k] = nz_a[k];
+        }
+        k += 1;
+    }
+
+    let ezv = f64x4::from_array(ez_n);
+    let qw_c = ((ezv + f64x4::splat(1.0)) / f64x4::splat(2.0)).sqrt().to_array();
+    let mut cw: [f64; 4] = [0.0; 4];
+    let mut cx: [f64; 4] = [0.0; 4];
+    let mut cy: [f64; 4] = [0.0; 4];
+    let mut m: usize = 0;
+    while m < 4 {
+        if qw_c[m] > 1.0e-6 {
+            cw[m] = qw_c[m];
+            cx[m] = div64(mul64(0.5, ey_n[m]), qw_c[m]);
+            cy[m] = div64(mul64(-0.5, ex_n[m]), qw_c[m]);
+        } else {
+            cw[m] = 0.0;
+            cx[m] = 1.0;
+            cy[m] = 0.0;
+        }
+        m += 1;
+    }
+
+    let cwv = f64x4::from_array(cw);
+    let cxv = f64x4::from_array(cx);
+    let cyv = f64x4::from_array(cy);
+
+    // acc_quat = acc_corr_quat * acc_quat (cz == 0)
+    let nw = ((cwv * aw - cxv * aqx) - cyv * aqy);
+    let nx = ((cwv * aqx + cxv * aw) + cyv * aqz);
+    let ny = ((cwv * aqy - cxv * aqz) + cyv * aw);
+    let nz = ((cwv * aqz + cxv * aqy) - cyv * aqx);
+
+    let qnorm = (((nw * nw + nx * nx) + ny * ny) + nz * nz).sqrt();
+    let fw = nw / qnorm;
+    let fx = nx / qnorm;
+    let fy = ny / qnorm;
+    let fz = nz / qnorm;
+
+    unsafe {
+        fw.copy_to_slice_unchecked(aq_w);
+        fx.copy_to_slice_unchecked(aq_x);
+        fy.copy_to_slice_unchecked(aq_y);
+        fz.copy_to_slice_unchecked(aq_z);
+    }
+
+    // q6 = acc_quat * gyr_quat
+    let q6w = (((fw * gw - fx * gx) - fy * gy) - fz * gz);
+    let q6x = (((fw * gx + fx * gw) + fy * gz) - fz * gy);
+    let q6y = (((fw * gy - fx * gz) + fy * gw) + fz * gx);
+    let q6z = (((fw * gz + fx * gy) - fy * gx) + fz * gw);
+
+    unsafe {
+        q6w.copy_to_slice_unchecked(out_q6_w);
+        q6x.copy_to_slice_unchecked(out_q6_x);
+        q6y.copy_to_slice_unchecked(out_q6_y);
+        q6z.copy_to_slice_unchecked(out_q6_z);
+    }
+}
+
+#[test]
+fn test_vqf_opt()
+    panics_only_if { ⊤ }
+{
+    let mut r: [f64; 9] = [1.0; 9];
+    let b: [f64; 3] = [0.25, 0.5, 0.25];
+    let a: [f64; 2] = [0.0, 0.0];
+    let mut st: [f64; 18] = [
+        0.75, 0.25, 0.75, 0.25, 0.75, 0.25, 0.75, 0.25,
+        0.75, 0.25, 0.75, 0.25, 0.75, 0.25, 0.75, 0.25,
+        0.75, 0.25,
+    ];
+    filter_vec9_steady_opt(&mut r, &b, &a, &mut st);
+    assert_eq!(r[0], 1.0);
+    assert_eq!(r[8], 1.0);
+}

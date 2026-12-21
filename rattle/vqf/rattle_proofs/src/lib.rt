@@ -1,0 +1,143 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for proved `vqf` baseline and SIMD-optimized kernels.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vqf_rattle_filter_vec_steady_base(
+    buf: &mut [f64],
+    b: &[f64],
+    a: &[f64],
+    state: &mut [f64],
+    n: usize,
+)
+    requires {
+        (n ≤ length buf.old)
+        × (3 ≤ length b.now)
+        × (2 ≤ length a.now)
+        × (2 * n ≤ length state.old)
+    }
+    ensures {
+        (length buf.new ≡ length buf.old)
+        × (length state.new ≡ length state.old)
+    }
+{
+    vqf_base::filter_vec_steady_base(buf, b, a, state, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vqf_rattle_kalman_bias_step_base(
+    r_in: &[f64],
+    w_in: &[f64],
+    e_in: &[f64],
+    bias: &mut [f64],
+    bias_p: &mut [f64],
+    bias_clip: f64,
+)
+    requires {
+        (9 ≤ length r_in.now)
+        × (3 ≤ length w_in.now)
+        × (3 ≤ length e_in.now)
+        × (3 ≤ length bias.old)
+        × (9 ≤ length bias_p.old)
+    }
+    ensures {
+        (length bias.new ≡ length bias.old)
+        × (length bias_p.new ≡ length bias_p.old)
+    }
+{
+    vqf_base::kalman_bias_step_base(r_in, w_in, e_in, bias, bias_p, bias_clip);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vqf_rattle_filter_vec9_steady_opt(
+    r: &mut [f64],
+    b: &[f64],
+    a: &[f64],
+    state: &mut [f64],
+)
+    requires {
+        (9 ≤ length r.old)
+        × (3 ≤ length b.now)
+        × (2 ≤ length a.now)
+        × (18 ≤ length state.old)
+    }
+    ensures {
+        (length r.new ≡ length r.old)
+        × (length state.new ≡ length state.old)
+    }
+{
+    vqf_opt::filter_vec9_steady_opt(r, b, a, state);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vqf_rattle_kalman_bias_step_opt(
+    r_in: &[f64],
+    w_in: &[f64],
+    e_in: &[f64],
+    bias: &mut [f64],
+    bias_p: &mut [f64],
+    bias_clip: f64,
+)
+    requires {
+        (9 ≤ length r_in.now)
+        × (3 ≤ length w_in.now)
+        × (3 ≤ length e_in.now)
+        × (3 ≤ length bias.old)
+        × (9 ≤ length bias_p.old)
+    }
+    ensures {
+        (length bias.new ≡ length bias.old)
+        × (length bias_p.new ≡ length bias_p.old)
+    }
+{
+    vqf_opt::kalman_bias_step_opt(r_in, w_in, e_in, bias, bias_p, bias_clip);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vqf_rattle_bank4_acc_step_opt(
+    gq_w: &[f64], gq_x: &[f64], gq_y: &[f64], gq_z: &[f64],
+    ax: &[f64], ay: &[f64], az: &[f64],
+    b: &[f64], a: &[f64],
+    aq_w: &mut [f64], aq_x: &mut [f64], aq_y: &mut [f64], aq_z: &mut [f64],
+    s0_x: &mut [f64], s1_x: &mut [f64],
+    s0_y: &mut [f64], s1_y: &mut [f64],
+    s0_z: &mut [f64], s1_z: &mut [f64],
+    out_q6_w: &mut [f64], out_q6_x: &mut [f64], out_q6_y: &mut [f64], out_q6_z: &mut [f64],
+)
+    requires {
+        (4 ≤ length gq_w.now) × (4 ≤ length gq_x.now) × (4 ≤ length gq_y.now) × (4 ≤ length gq_z.now)
+        × (4 ≤ length ax.now) × (4 ≤ length ay.now) × (4 ≤ length az.now)
+        × (3 ≤ length b.now) × (2 ≤ length a.now)
+        × (4 ≤ length aq_w.old) × (4 ≤ length aq_x.old) × (4 ≤ length aq_y.old) × (4 ≤ length aq_z.old)
+        × (4 ≤ length s0_x.old) × (4 ≤ length s1_x.old)
+        × (4 ≤ length s0_y.old) × (4 ≤ length s1_y.old)
+        × (4 ≤ length s0_z.old) × (4 ≤ length s1_z.old)
+        × (4 ≤ length out_q6_w.old) × (4 ≤ length out_q6_x.old) × (4 ≤ length out_q6_y.old) × (4 ≤ length out_q6_z.old)
+    }
+    ensures {
+        (length aq_w.new ≡ length aq_w.old)
+        × (length aq_x.new ≡ length aq_x.old)
+        × (length aq_y.new ≡ length aq_y.old)
+        × (length aq_z.new ≡ length aq_z.old)
+        × (length s0_x.new ≡ length s0_x.old)
+        × (length s1_x.new ≡ length s1_x.old)
+        × (length s0_y.new ≡ length s0_y.old)
+        × (length s1_y.new ≡ length s1_y.old)
+        × (length s0_z.new ≡ length s0_z.old)
+        × (length s1_z.new ≡ length s1_z.old)
+        × (length out_q6_w.new ≡ length out_q6_w.old)
+        × (length out_q6_x.new ≡ length out_q6_x.old)
+        × (length out_q6_y.new ≡ length out_q6_y.old)
+        × (length out_q6_z.new ≡ length out_q6_z.old)
+    }
+{
+    vqf_opt::vqf_bank4_acc_step_opt(
+        gq_w, gq_x, gq_y, gq_z,
+        ax, ay, az,
+        b, a,
+        aq_w, aq_x, aq_y, aq_z,
+        s0_x, s1_x, s0_y, s1_y, s0_z, s1_z,
+        out_q6_w, out_q6_x, out_q6_y, out_q6_z,
+    );
+}

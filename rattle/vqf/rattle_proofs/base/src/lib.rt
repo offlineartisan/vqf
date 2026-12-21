@@ -1,0 +1,207 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Proved scalar baseline kernels for `dlaidig/vqf` (Regime B exact `0 ULP` `f64`).
+
+use core::ops::{Add, Div, Mul, Sub};
+
+const EPS: f64 = 2.2204460492503131e-16;
+
+#[inline(always)]
+fn add64(a: f64, b: f64) -> f64 { a.add(b) }
+#[inline(always)]
+fn sub64(a: f64, b: f64) -> f64 { a.sub(b) }
+#[inline(always)]
+fn mul64(a: f64, b: f64) -> f64 { a.mul(b) }
+#[inline(always)]
+fn div64(a: f64, b: f64) -> f64 { a.div(b) }
+
+/// Proved scalar steady-state DF2T 2nd-order Butterworth filter over `n` channels in place.
+pub fn filter_vec_steady_base(
+    buf: &mut [f64],
+    b: &[f64],
+    a: &[f64],
+    state: &mut [f64],
+    n: usize,
+)
+    requires {
+        (n ≤ length buf.old)
+        × (3 ≤ length b.now)
+        × (2 ≤ length a.now)
+        × (2 * n ≤ length state.old)
+    }
+    ensures {
+        (length buf.new ≡ length buf.old)
+        × (length state.new ≡ length state.old)
+    }
+{
+    let b0 = b[0];
+    let b1 = b[1];
+    let b2 = b[2];
+    let a0 = a[0];
+    let a1 = a[1];
+    let mut i: usize = 0;
+    while i < n {
+        let x = buf[i];
+        let s0 = state[2 * i];
+        let s1 = state[2 * i + 1];
+        let y = add64(mul64(b0, x), s0);
+        state[2 * i] = add64(sub64(mul64(b1, x), mul64(a0, y)), s1);
+        state[2 * i + 1] = sub64(mul64(b2, x), mul64(a1, y));
+        buf[i] = y;
+        i += 1;
+    }
+}
+
+#[inline(always)]
+fn clip_val(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+#[inline(always)]
+fn mat3_mul(m1: &[f64; 9], m2: &[f64; 9]) -> [f64; 9] {
+    [
+        add64(add64(mul64(m1[0], m2[0]), mul64(m1[1], m2[3])), mul64(m1[2], m2[6])),
+        add64(add64(mul64(m1[0], m2[1]), mul64(m1[1], m2[4])), mul64(m1[2], m2[7])),
+        add64(add64(mul64(m1[0], m2[2]), mul64(m1[1], m2[5])), mul64(m1[2], m2[8])),
+        add64(add64(mul64(m1[3], m2[0]), mul64(m1[4], m2[3])), mul64(m1[5], m2[6])),
+        add64(add64(mul64(m1[3], m2[1]), mul64(m1[4], m2[4])), mul64(m1[5], m2[7])),
+        add64(add64(mul64(m1[3], m2[2]), mul64(m1[4], m2[5])), mul64(m1[5], m2[8])),
+        add64(add64(mul64(m1[6], m2[0]), mul64(m1[7], m2[3])), mul64(m1[8], m2[6])),
+        add64(add64(mul64(m1[6], m2[1]), mul64(m1[7], m2[4])), mul64(m1[8], m2[7])),
+        add64(add64(mul64(m1[6], m2[2]), mul64(m1[7], m2[5])), mul64(m1[8], m2[8])),
+    ]
+}
+
+#[inline(always)]
+fn mat3_mul_tps_first(m1: &[f64; 9], m2: &[f64; 9]) -> [f64; 9] {
+    [
+        add64(add64(mul64(m1[0], m2[0]), mul64(m1[3], m2[3])), mul64(m1[6], m2[6])),
+        add64(add64(mul64(m1[0], m2[1]), mul64(m1[3], m2[4])), mul64(m1[6], m2[7])),
+        add64(add64(mul64(m1[0], m2[2]), mul64(m1[3], m2[5])), mul64(m1[6], m2[8])),
+        add64(add64(mul64(m1[1], m2[0]), mul64(m1[4], m2[3])), mul64(m1[7], m2[6])),
+        add64(add64(mul64(m1[1], m2[1]), mul64(m1[4], m2[4])), mul64(m1[7], m2[7])),
+        add64(add64(mul64(m1[1], m2[2]), mul64(m1[4], m2[5])), mul64(m1[7], m2[8])),
+        add64(add64(mul64(m1[2], m2[0]), mul64(m1[5], m2[3])), mul64(m1[8], m2[6])),
+        add64(add64(mul64(m1[2], m2[1]), mul64(m1[5], m2[4])), mul64(m1[8], m2[7])),
+        add64(add64(mul64(m1[2], m2[2]), mul64(m1[5], m2[5])), mul64(m1[8], m2[8])),
+    ]
+}
+
+#[inline(always)]
+fn mat3_mul_tps_second(m1: &[f64; 9], m2: &[f64; 9]) -> [f64; 9] {
+    [
+        add64(add64(mul64(m1[0], m2[0]), mul64(m1[1], m2[1])), mul64(m1[2], m2[2])),
+        add64(add64(mul64(m1[0], m2[3]), mul64(m1[1], m2[4])), mul64(m1[2], m2[5])),
+        add64(add64(mul64(m1[0], m2[6]), mul64(m1[1], m2[7])), mul64(m1[2], m2[8])),
+        add64(add64(mul64(m1[3], m2[0]), mul64(m1[4], m2[1])), mul64(m1[5], m2[2])),
+        add64(add64(mul64(m1[3], m2[3]), mul64(m1[4], m2[4])), mul64(m1[5], m2[5])),
+        add64(add64(mul64(m1[3], m2[6]), mul64(m1[4], m2[7])), mul64(m1[5], m2[8])),
+        add64(add64(mul64(m1[6], m2[0]), mul64(m1[7], m2[1])), mul64(m1[8], m2[2])),
+        add64(add64(mul64(m1[6], m2[3]), mul64(m1[7], m2[4])), mul64(m1[8], m2[5])),
+        add64(add64(mul64(m1[6], m2[6]), mul64(m1[7], m2[7])), mul64(m1[8], m2[8])),
+    ]
+}
+
+/// Proved scalar 3x3 Kalman gyro bias & covariance update matching `dlaidig/vqf` `0 ULP`.
+pub fn kalman_bias_step_base(
+    r_in: &[f64],
+    w_in: &[f64],
+    e_in: &[f64],
+    bias: &mut [f64],
+    bias_p: &mut [f64],
+    bias_clip: f64,
+)
+    requires {
+        (9 ≤ length r_in.now)
+        × (3 ≤ length w_in.now)
+        × (3 ≤ length e_in.now)
+        × (3 ≤ length bias.old)
+        × (9 ≤ length bias_p.old)
+    }
+    ensures {
+        (length bias.new ≡ length bias.old)
+        × (length bias_p.new ≡ length bias_p.old)
+    }
+{
+    let neg_clip = sub64(0.0, bias_clip);
+    let e0 = clip_val(e_in[0], neg_clip, bias_clip);
+    let e1 = clip_val(e_in[1], neg_clip, bias_clip);
+    let e2 = clip_val(e_in[2], neg_clip, bias_clip);
+
+    let r: [f64; 9] = [
+        r_in[0], r_in[1], r_in[2],
+        r_in[3], r_in[4], r_in[5],
+        r_in[6], r_in[7], r_in[8],
+    ];
+    let p: [f64; 9] = [
+        bias_p[0], bias_p[1], bias_p[2],
+        bias_p[3], bias_p[4], bias_p[5],
+        bias_p[6], bias_p[7], bias_p[8],
+    ];
+
+    let prt = mat3_mul_tps_second(&p, &r);
+    let mut s = mat3_mul(&r, &prt);
+    s[0] = add64(s[0], w_in[0]);
+    s[4] = add64(s[4], w_in[1]);
+    s[8] = add64(s[8], w_in[2]);
+
+    let a = sub64(mul64(s[4], s[8]), mul64(s[5], s[7]));
+    let d = sub64(mul64(s[2], s[7]), mul64(s[1], s[8]));
+    let g = sub64(mul64(s[1], s[5]), mul64(s[2], s[4]));
+    let b = sub64(mul64(s[5], s[6]), mul64(s[3], s[8]));
+    let e = sub64(mul64(s[0], s[8]), mul64(s[2], s[6]));
+    let h = sub64(mul64(s[2], s[3]), mul64(s[0], s[5]));
+    let c = sub64(mul64(s[3], s[7]), mul64(s[4], s[6]));
+    let f = sub64(mul64(s[1], s[6]), mul64(s[0], s[7]));
+    let ii = sub64(mul64(s[0], s[4]), mul64(s[1], s[3]));
+    let det = add64(add64(mul64(s[0], a), mul64(s[1], b)), mul64(s[2], c));
+
+    let inv_s: [f64; 9] = if det >= sub64(0.0, EPS) && det <= EPS {
+        [0.0; 9]
+    } else {
+        [
+            div64(a, det), div64(d, det), div64(g, det),
+            div64(b, det), div64(e, det), div64(h, det),
+            div64(c, det), div64(f, det), div64(ii, det),
+        ]
+    };
+
+    let rt_invs = mat3_mul_tps_first(&r, &inv_s);
+    let k = mat3_mul(&p, &rt_invs);
+
+    let nb0 = add64(bias[0], add64(add64(mul64(k[0], e0), mul64(k[1], e1)), mul64(k[2], e2)));
+    let nb1 = add64(bias[1], add64(add64(mul64(k[3], e0), mul64(k[4], e1)), mul64(k[5], e2)));
+    let nb2 = add64(bias[2], add64(add64(mul64(k[6], e0), mul64(k[7], e1)), mul64(k[8], e2)));
+    bias[0] = clip_val(nb0, neg_clip, bias_clip);
+    bias[1] = clip_val(nb1, neg_clip, bias_clip);
+    bias[2] = clip_val(nb2, neg_clip, bias_clip);
+
+    let kr = mat3_mul(&k, &r);
+    let krp = mat3_mul(&kr, &p);
+    let mut idx: usize = 0;
+    while idx < 9 {
+        bias_p[idx] = sub64(p[idx], krp[idx]);
+        idx += 1;
+    }
+}
+
+#[test]
+fn test_vqf_base()
+    panics_only_if { ⊤ }
+{
+    let mut buf: [f64; 3] = [1.0, 2.0, 3.0];
+    let b: [f64; 3] = [0.25, 0.5, 0.25];
+    let a: [f64; 2] = [0.0, 0.0];
+    let mut st: [f64; 6] = [0.75, 0.25, 1.5, 0.5, 2.25, 0.75];
+    filter_vec_steady_base(&mut buf, &b, &a, &mut st, 3);
+    assert_eq!(buf[0], 1.0);
+    assert_eq!(buf[1], 2.0);
+    assert_eq!(buf[2], 3.0);
+}

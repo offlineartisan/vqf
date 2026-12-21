@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "vqf_opt",
+    deps = [
+        "//dsp_core",
+        "@rattle//library/std",
+    ],
+    visibility = ["//vqf:__subpackages__"],
+)
+
+rattle_test(
+    name = "vqf_opt_test",
+    crate = ":vqf_opt",
+)

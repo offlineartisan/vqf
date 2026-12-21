@@ -1,0 +1,17 @@
+-- Exact IEEE-754 binary64 SIMD specifications for optimized `vqf` kernels.
+
+from Prim.Native.Nat use ℕ
+from RattleIeee.Arithmetic use add, mul, sub
+pub from Rattle.dsp_core.specs use clane_f64, lane_f64
+pub from RattleIeee.Float use Float, Format, binary64, canonical_nan, canonicalize
+from native.List use get_or
+from std.List use List
+
+abbrev pub biquad_y : Float → Float → Float → Float
+biquad_y x b0 s0 = add binary64 (mul binary64 b0 x) s0
+
+abbrev pub biquad_s0 : Float → Float → Float → Float → Float → Float
+biquad_s0 x y b1 a0 s1 = add binary64 (sub binary64 (mul binary64 b1 x) (mul binary64 a0 y)) s1
+
+abbrev pub biquad_s1 : Float → Float → Float → Float → Float
+biquad_s1 x y b2 a1 = sub binary64 (mul binary64 b2 x) (mul binary64 a1 y)

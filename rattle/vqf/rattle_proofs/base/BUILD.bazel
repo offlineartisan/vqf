@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "vqf_base",
+    deps = ["@rattle//library/std"],
+    visibility = ["//vqf:__subpackages__"],
+)
+
+rattle_test(
+    name = "vqf_base_test",
+    crate = ":vqf_base",
+)
